@@ -1,0 +1,107 @@
+代码结构讲解
+
+  图片 → [detection.py] → ROI → [attribute_net.py] → [rule_engine.py] → 结果
+           YOLOv26m              ConvNeXt-Small           规则引擎
+           单类检测              层级分类(4→20)          子类→投放建议
+                                + SupCon投影头
+
+  三层架构，每层一个文件
+
+  第一层 — models/detection.py — 检测器
+
+  输入: 整张图片 (H,W,3) RGB
+  输出: List[DetectionResult]  — 每个包含 (x1,y1,x2,y2)、置信度、class_id="waste"
+
+  核心类: GarbageDetector
+    - __init__: 加载 YOLOv26m (PyTorch 或 ONNX)
+    - detect(): 推理，返回垃圾目标边界框列表
+    - export_onnx(): 导出 ONNX 格式
+
+  第二层 — models/attribute_net.py — 层级分类网络
+
+  输入: 裁剪后的 ROI (224,224,3)
+  输出: (category_id, subcategory_id, confidence)
+
+  核心类: HierarchicalClassifier (nn.Module)
+    - backbone: ConvNeXt-Small (768维特征)
+    - category_head: 全连接 → 4大类
+    - sub_heads: 4个独立全连接 → 各5子类
+    - supcon_projection: MLP → 128维 (对比学习用)
+    - predict(): 级联推理 — 先大类，再在大类约束下选子类
+
+  核心类: HierarchicalClassifierWrapper (推理封装)
+    - classify()/classify_batch(): 推理接口
+    - load_weights()/save_weights(): 权重管理
+    - export_onnx(): ONNX 导出
+
+  SupConLoss: 监督对比损失，同类拉近、异类推远
+
+  第三层 — engine/rule_engine.py — 规则引擎
+
+  输入: subcategory_id (0-19)
+  输出: (category_id, disposal_advice)
+
+  核心类: RuleEngine
+    - classify(): 子类 → (四大类ID, 投放建议文案)
+    - 规则表储存在 DEFAULT_RULE_TABLE，可替换
+    - _validate_table(): 校验规则完整性
+
+  管线串联 — models/pipeline.py
+
+  GarbageClassificationPipeline:
+    1. GarbageDetector.detect(image) → 检测框
+    2. crop_roi() → 逐框裁剪
+    3. HierarchicalClassifierWrapper.classify_batch(rois) → 层级分类
+    4. RuleEngine.classify(sub_id) → 投放建议
+    5. 组装 ClassificationResult
+
+  数据和配置层
+
+  ┌──────────────────────────┬────────────────────────────────────────────────────────────────────┐
+  │           文件           │                                作用                                │
+  ├──────────────────────────┼────────────────────────────────────────────────────────────────────┤
+  │ config.py                │ 枚举定义 (GarbageCategory, SubCategory)、类别层级映射、ModelConfig │
+  ├──────────────────────────┼────────────────────────────────────────────────────────────────────┤
+  │ engine/label_mapping.py  │ 20子类中英文名、颜色、投放建议文案、举例                           │
+  ├──────────────────────────┼────────────────────────────────────────────────────────────────────┤
+  │ engine/supcon_trainer.py │ SupCon + 交叉熵联合训练器                                          │
+  └──────────────────────────┴────────────────────────────────────────────────────────────────────┘
+
+  API 服务 — service.py
+
+  POST /api/infer  — 主推理，multipart/form-data
+  GET  /health     — 健康检查
+
+  与业务后端 (Java Spring Boot :8080) 通过 HTTP 通信
+
+  数据流总结
+
+  小程序拍照 → 业务后端(:8080) → HTTP multipart → AI推理服务(:8000)
+                                                      │
+                                                service.py
+                                                      │
+                                                GarbageClassificationPipeline
+                                                      │
+                                      ┌───────────────┼───────────────┐
+                                      ▼               ▼               ▼
+                                GarbageDetector  HierarchicalClassifier  RuleEngine
+                                (YOLOv26m)       (ConvNeXt-Small)       (规则映射)
+                                      │               │               │
+                                      ▼               ▼               ▼
+                                                      │
+                                                GarbageClassificationPipeline
+                                                      │
+                                      ┌───────────────┼───────────────┐
+                                      ▼               ▼               ▼
+                                GarbageDetector  HierarchicalClassifier  RuleEngine
+                                (YOLOv26m)       (ConvNeXt-Small)       (规则映射)
+                                                      │
+                                                GarbageClassificationPipeline
+                                                      │
+                                      ┌───────────────┼───────────────┐
+                                      ▼               ▼               ▼
+                                GarbageDetector  HierarchicalClassifier  RuleEngine
+                                (YOLOv26m)       (ConvNeXt-Small)       (规则映射)
+                                      │               │               │
+                                      ▼               ▼               ▼
+                                List[DetectionResult]  (cat_id, sub_id, conf)  disposalAdvice

@@ -1,0 +1,12 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "garbage_classifier"
+version = "0.1.0"
+description = "青净校园 — 生活垃圾智能分类与投放辅助系统"
+requires-python = ">=3.9"
+
+[tool.setuptools.packages.find]
+where = ["."]

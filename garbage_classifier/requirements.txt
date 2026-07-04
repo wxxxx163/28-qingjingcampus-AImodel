@@ -1,0 +1,21 @@
+# 青净校园 — AI 推理服务依赖
+# Python 3.9+
+
+# 深度学习框架
+torch>=2.0.0
+torchvision>=0.15.0
+
+# 模型推理
+ultralytics>=8.0.0          # YOLO
+onnx>=1.14.0
+onnxruntime>=1.16.0
+
+# 推理服务
+fastapi>=0.100.0
+uvicorn[standard]>=0.23.0
+python-multipart>=0.0.6     # multipart/form-data support
+
+# 图像处理
+opencv-python>=4.8.0
+Pillow>=9.0.0
+numpy>=1.22.0

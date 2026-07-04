@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>青净校园 — AI 推理测试</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+            background: #f0f4f0;
+            min-height: 100vh;
+            display: flex; justify-content: center; align-items: center;
+        }
+        .card {
+            background: #fff; border-radius: 16px; padding: 40px;
+            box-shadow: 0 4px 24px rgba(0,0,0,0.08);
+            max-width: 520px; width: 90%; text-align: center;
+        }
+        h1 { color: #1E90FF; font-size: 24px; margin-bottom: 8px; }
+        .subtitle { color: #888; font-size: 14px; margin-bottom: 28px; }
+        .upload-zone {
+            border: 2px dashed #ccc; border-radius: 12px;
+            padding: 40px 20px; cursor: pointer; transition: all .2s;
+            margin-bottom: 20px;
+        }
+        .upload-zone:hover, .upload-zone.dragover {
+            border-color: #1E90FF; background: #f0f7ff;
+        }
+        .upload-zone p { color: #999; font-size: 15px; }
+        #preview { max-width: 100%; max-height: 300px; border-radius: 8px; display: none; margin-bottom: 16px; }
+        #result {
+            display: none; text-align: left; background: #f9fafb;
+            border-radius: 12px; padding: 20px; margin-top: 16px;
+        }
+        #result .label { font-size: 13px; color: #888; margin-bottom: 2px; }
+        #result .value { font-size: 18px; font-weight: 600; color: #333; margin-bottom: 12px; }
+        #result img { max-width: 100%; border-radius: 8px; margin-top: 12px; }
+        .error { color: #e53e3e; background: #fff5f5; padding: 12px; border-radius: 8px; display: none; }
+        .loading { display: none; color: #888; margin: 12px 0; }
+    </style>
+</head>
+<body>
+<div class="card">
+    <h1>♻️ 青净校园</h1>
+    <p class="subtitle">YOLOv26 + ConvNeXt 垃圾分类推理测试</p>
+
+    <div class="upload-zone" id="dropZone">
+        <p>📷 点击或拖拽上传垃圾图片</p>
+        <p style="font-size:12px;color:#bbb;margin-top:8px;">支持 JPG / PNG / WEBP</p>
+        <input type="file" id="fileInput" accept="image/*" style="display:none">
+    </div>
+
+    <img id="preview" alt="预览">
+
+    <div class="loading" id="loading">⏳ 正在推理中...</div>
+    <div class="error" id="error"></div>
+
+    <div id="result">
+        <div class="label">🗂 垃圾大类</div>
+        <div class="value" id="resCategory">-</div>
+        <div class="label">🏷 细分类别</div>
+        <div class="value" id="resSub">-</div>
+        <div class="label">📊 置信度</div>
+        <div class="value" id="resConf">-</div>
+        <div class="label">💡 投放建议</div>
+        <div class="value" id="resAdvice">-</div>
+        <div class="label">⏱ 处理耗时</div>
+        <div class="value" id="resTime">-</div>
+        <img id="resImage" alt="检测结果">
+    </div>
+</div>
+
+<script>
+const zone = document.getElementById('dropZone');
+const input = document.getElementById('fileInput');
+const preview = document.getElementById('preview');
+const result = document.getElementById('result');
+const error = document.getElementById('error');
+const loading = document.getElementById('loading');
+
+zone.addEventListener('click', () => input.click());
+zone.addEventListener('dragover', e => { e.preventDefault(); zone.classList.add('dragover'); });
+zone.addEventListener('dragleave', () => zone.classList.remove('dragover'));
+zone.addEventListener('drop', e => {
+    e.preventDefault(); zone.classList.remove('dragover');
+    if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+});
+input.addEventListener('change', () => { if (input.files.length) handleFile(input.files[0]); });
+
+function handleFile(file) {
+    if (!file.type.startsWith('image/')) { showError('请上传图片文件'); return; }
+    const reader = new FileReader();
+    reader.onload = e => { preview.src = e.target.result; preview.style.display = 'block'; };
+    reader.readAsDataURL(file);
+
+    result.style.display = 'none';
+    error.style.display = 'none';
+    loading.style.display = 'block';
+
+    const fd = new FormData();
+    fd.append('file', file);
+
+    fetch('/api/infer', { method: 'POST', body: fd })
+        .then(r => r.json().then(data => ({ status: r.status, data })))
+        .then(({ status, data }) => {
+            loading.style.display = 'none';
+            if (status === 422 && data.detail) {
+                showError(data.detail); return;
+            }
+            if (status !== 200) {
+                showError(data.detail || '推理失败'); return;
+            }
+            document.getElementById('resCategory').textContent = data.garbageCategory || '-';
+            document.getElementById('resSub').textContent = data.subCategory || '-';
+            document.getElementById('resConf').textContent = data.confidence ? (data.confidence * 100).toFixed(1) + '%' : '-';
+            document.getElementById('resAdvice').textContent = data.disposalAdvice || '-';
+            document.getElementById('resTime').textContent = data.processingTimeMs ? data.processingTimeMs + 'ms' : '-';
+            if (data.detectedImage) {
+                document.getElementById('resImage').src = 'data:image/png;base64,' + data.detectedImage;
+                document.getElementById('resImage').style.display = 'block';
+            }
+            result.style.display = 'block';
+        })
+        .catch(err => { loading.style.display = 'none'; showError('网络错误: ' + err.message); });
+}
+
+function showError(msg) {
+    error.textContent = '❌ ' + msg;
+    error.style.display = 'block';
+}
+</script>
+</body>
+</html>
